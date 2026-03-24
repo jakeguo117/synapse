@@ -52,6 +52,20 @@ def valid_obsidian_json():
 
 
 @pytest.fixture
+def valid_calendar_json():
+    return json.dumps(
+        {
+            "destination": "calendar",
+            "content_type": "event",
+            "title": "Meeting with Jake",
+            "tags": ["meeting"],
+            "processed_content": '{"summary": "Meeting with Jake", "start": "2026-03-25T15:00:00", "end": "2026-03-25T16:00:00", "location": ""}',
+            "notebook_target": "",
+        }
+    )
+
+
+@pytest.fixture
 def valid_nlm_json():
     return json.dumps(
         {
@@ -76,6 +90,13 @@ class TestParseClassification:
         assert result.title == "API design idea"
         assert result.tags == ["coding", "api"]
         assert result.notebook_target == ""
+
+    def test_valid_calendar_routing(self, valid_calendar_json):
+        result = parse_classification(valid_calendar_json)
+        assert result.destination == "calendar"
+        assert result.content_type == "event"
+        assert result.title == "Meeting with Jake"
+        assert '"summary"' in result.processed_content
 
     def test_valid_nlm_routing(self, valid_nlm_json):
         result = parse_classification(valid_nlm_json)
@@ -234,4 +255,5 @@ class TestClassifyMessage:
     def test_classification_prompt_exists(self):
         assert "obsidian" in CLASSIFICATION_PROMPT.lower()
         assert "notebooklm" in CLASSIFICATION_PROMPT.lower()
+        assert "calendar" in CLASSIFICATION_PROMPT.lower()
         assert "json" in CLASSIFICATION_PROMPT.lower()

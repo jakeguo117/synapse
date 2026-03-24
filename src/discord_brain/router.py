@@ -19,19 +19,21 @@ REQUIRED_FIELDS = {
     "notebook_target",
 }
 
-VALID_DESTINATIONS = {"obsidian", "notebooklm"}
+VALID_DESTINATIONS = {"obsidian", "notebooklm", "calendar"}
 
-CLASSIFICATION_PROMPT = """\
+CLASSIFICATION_PROMPT_TEMPLATE = """\
 You are a message router. Classify the user's message and return ONLY a JSON object (no markdown, no explanation).
+
+Today is %s.
 
 ## Routing Rules
 
 Route to **obsidian** (local notes):
 - Quick thoughts, reflections, observations
 - Journal entries, daily notes
-- Todos, tasks, reminders
+- Todos, tasks, reminders (without a specific date/time)
 - Ideas, brainstorms
-- Meeting notes
+- Meeting notes (past meetings, no future scheduling)
 
 Route to **notebooklm** (research/knowledge base):
 - URLs, articles, links to read
@@ -39,17 +41,29 @@ Route to **notebooklm** (research/knowledge base):
 - Lessons learned, structured knowledge
 - Study material, reference content
 
+Route to **calendar** (Apple Calendar events):
+- Meetings, appointments, events with a specific date/time
+- Examples: "meeting with X at Y", "dentist Friday 10am", "dinner tomorrow 7pm"
+- Must have a clear time reference (specific or relative date/time)
+- Do NOT route here for vague reminders without a time
+
 ## Output Format
 
 Return exactly this JSON structure:
 {
-  "destination": "obsidian" or "notebooklm",
-  "content_type": "thought" | "journal" | "todo" | "idea" | "meeting" | "article" | "research" | "lesson",
+  "destination": "obsidian" or "notebooklm" or "calendar",
+  "content_type": "thought" | "journal" | "todo" | "idea" | "meeting" | "article" | "research" | "lesson" | "event",
   "title": "short descriptive title",
   "tags": ["tag1", "tag2"],
-  "processed_content": "cleaned/formatted version of the message",
-  "notebook_target": "" for obsidian, or "library" | "lessons" | "journal" for notebooklm
+  "processed_content": "cleaned/formatted version of the message (see below for calendar)",
+  "notebook_target": "" for obsidian/calendar, or "library" | "lessons" | "journal" for notebooklm
 }
+
+For calendar events (destination "calendar"), set content_type to "event" and processed_content to a JSON string:
+{"summary": "event title", "start": "ISO 8601 datetime", "end": "ISO 8601 datetime", "location": "optional"}
+- Resolve relative dates using today's date above
+- If no end time given, default to 1 hour after start
+- If no location, set to ""
 
 Rules:
 - If the message contains a URL, route to notebooklm with content_type "article" and notebook_target "library"
@@ -125,9 +139,20 @@ def parse_classification(raw: str) -> RoutingDecision | None:
     )
 
 
+# Keep backward-compatible alias for tests/imports
+CLASSIFICATION_PROMPT = CLASSIFICATION_PROMPT_TEMPLATE
+
+
+def _build_prompt() -> str:
+    """Build classification prompt with today's date."""
+    today = datetime.now().strftime("%Y-%m-%d %A")
+    return CLASSIFICATION_PROMPT_TEMPLATE % today
+
+
 async def classify_message(message: str, client: LLMClient) -> RoutingDecision:
     """Classify a message using the LLM client. Always returns a decision (fallback on failure)."""
-    response = await client.complete(CLASSIFICATION_PROMPT, message)
+    prompt = _build_prompt()
+    response = await client.complete(prompt, message)
 
     if response is None:
         logger.warning("All LLM providers failed. Using fallback routing.")

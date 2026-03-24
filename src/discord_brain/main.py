@@ -10,6 +10,7 @@ from dotenv import load_dotenv
 
 from discord_brain.config import NLM_TARGETS, Settings, load_settings
 from discord_brain.llm_client import LLMClient
+from discord_brain.calendar import CalendarError, create_event
 from discord_brain.nlm import (
     NLMError,
     add_text_to_notebook,
@@ -140,12 +141,28 @@ class BrainBot(discord.Client):
                 add_url_to_notebook(content.strip(), notebook_id)
                 await message.reply(f"URL added to NotebookLM Content Library")
 
+            elif command == "!calendar":
+                async with message.channel.typing():
+                    decision = await classify_message(content, self._llm_client)
+                # Force destination to calendar
+                decision = RoutingDecision(
+                    destination="calendar",
+                    content_type="event",
+                    title=decision.title,
+                    tags=decision.tags,
+                    processed_content=decision.processed_content,
+                    notebook_target="",
+                    provider_used=decision.provider_used,
+                    timestamp=decision.timestamp,
+                )
+                await self._route_to_calendar(message, decision)
+
             elif command == "!status":
                 await self._send_status(message)
 
             else:
                 await message.reply(
-                    "Unknown command. Available: `!obsidian`, `!todo`, `!journal`, `!nlm`, `!url`, `!status`"
+                    "Unknown command. Available: `!obsidian`, `!todo`, `!journal`, `!nlm`, `!url`, `!calendar`, `!status`"
                 )
 
         except NLMError as e:
@@ -198,6 +215,9 @@ class BrainBot(discord.Client):
                         f"_{decision.provider_used}_"
                     )
 
+            elif decision.destination == "calendar":
+                await self._route_to_calendar(message, decision)
+
         except NLMError as e:
             # NLM auth expired — notify user and fallback to Obsidian
             filepath = write_note(decision, self._vault_path)
@@ -205,9 +225,41 @@ class BrainBot(discord.Client):
                 f"NotebookLM error: {e}\n"
                 f"Saved to Obsidian instead: `{filepath.name}`"
             )
+        except CalendarError as e:
+            filepath = write_note(decision, self._vault_path)
+            await message.reply(
+                f"Calendar error: {e}\n"
+                f"Saved to Obsidian instead: `{filepath.name}`"
+            )
         except Exception as e:
             logger.exception("Routing failed for: %s", text[:50])
             await message.reply(f"Error processing message: {e}")
+
+    async def _route_to_calendar(self, message: discord.Message, decision: RoutingDecision) -> None:
+        """Route a decision to Apple Calendar, with Obsidian fallback."""
+        if not self._settings.icloud_email or not self._settings.icloud_app_password:
+            filepath = write_note(decision, self._vault_path)
+            await message.reply(
+                f"Calendar not configured — saved to Obsidian instead\n"
+                f"`{filepath.name}`"
+            )
+            return
+
+        details = create_event(
+            decision,
+            self._settings.icloud_email,
+            self._settings.icloud_app_password,
+            self._settings.icloud_calendar_name,
+        )
+        location_line = f"Location: {details.location}\n" if details.location else ""
+        await message.reply(
+            f"**Event** → Apple Calendar\n"
+            f"{details.summary}\n"
+            f"{details.start.strftime('%b %d, %Y %I:%M %p')} – "
+            f"{details.end.strftime('%I:%M %p')}\n"
+            f"{location_line}"
+            f"_{decision.provider_used}_"
+        )
 
     async def _send_status(self, message: discord.Message) -> None:
         """Send bot health status."""
@@ -215,13 +267,15 @@ class BrainBot(discord.Client):
         provider_list = ", ".join(p.name for p in providers) or "None configured"
 
         nlm_status = "Configured" if self._settings.nlm_library_notebook_id else "Not configured"
+        cal_status = "Configured" if self._settings.icloud_email else "Not configured"
         vault_exists = self._vault_path.exists()
 
         await message.reply(
             f"**Discord Brain Status**\n"
             f"LLM providers: {provider_list}\n"
             f"Obsidian vault: {'OK' if vault_exists else 'NOT FOUND'} (`{self._vault_path}`)\n"
-            f"NotebookLM: {nlm_status}"
+            f"NotebookLM: {nlm_status}\n"
+            f"Apple Calendar: {cal_status}"
         )
 
 

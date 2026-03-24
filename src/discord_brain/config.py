@@ -52,6 +52,7 @@ CONTENT_TYPE_FOLDERS: dict[str, str] = {
     "todo": "Todos",
     "idea": "Ideas",
     "meeting": "Meetings",
+    "event": "Inbox",
 }
 
 # NLM routing
@@ -85,6 +86,11 @@ class Settings(BaseSettings):
     nlm_library_notebook_id: str = ""
     nlm_lessons_notebook_id: str = ""
     nlm_journal_notebook_id: str = ""
+
+    # Apple Calendar (iCloud CalDAV)
+    icloud_email: str = ""
+    icloud_app_password: str = ""
+    icloud_calendar_name: str = "Home"
 
     model_config = {"env_file": ".env", "env_file_encoding": "utf-8"}
 
